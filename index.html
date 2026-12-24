@@ -1,0 +1,921 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Radar ZP — Карта целей</title>
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+  />
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+
+    html, body, #map {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: #0d0d10;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      color: #f4f4f5;
+    }
+
+    #map.pick-mode {
+      cursor: crosshair !important;
+    }
+
+    /* Тёмный фильтр для подробного слоя улиц */
+    .dark-radar-tiles {
+      filter: invert(100%) hue-rotate(180deg) brightness(92%) contrast(92%) saturate(75%);
+    }
+
+    .panel {
+      position: fixed;
+      top: 12px;
+      left: 12px;
+      z-index: 1000;
+      width: 330px;
+      max-height: calc(100vh - 24px);
+      display: flex;
+      flex-direction: column;
+      background: rgba(13, 13, 17, 0.94);
+      border: 1px solid rgba(255, 59, 48, 0.45);
+      border-radius: 12px;
+      box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55);
+      backdrop-filter: blur(8px);
+      overflow: hidden;
+    }
+
+    .panel.collapsed .panel-body {
+      display: none;
+    }
+
+    .panel-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 10px 12px;
+      border-bottom: 1px solid rgba(255, 59, 48, 0.25);
+      background: rgba(24, 10, 12, 0.85);
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 700;
+      font-size: 14px;
+      letter-spacing: 0.2px;
+    }
+
+    .status-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: #ff3b30;
+      box-shadow: 0 0 8px #ff3b30;
+      flex-shrink: 0;
+    }
+
+    .status-dot.ok {
+      background: #22c55e;
+      box-shadow: 0 0 8px #22c55e;
+    }
+
+    .header-actions {
+      display: flex;
+      gap: 6px;
+    }
+
+    .btn {
+      background: #27272a;
+      color: #f4f4f5;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 6px;
+      padding: 5px 9px;
+      font-size: 12px;
+      cursor: pointer;
+      transition: background 0.15s;
+    }
+
+    .btn:hover {
+      background: #3f3f46;
+    }
+
+    .btn-red {
+      background: #dc2626;
+      border-color: #ef4444;
+      color: #fff;
+      font-weight: 600;
+    }
+
+    .btn-red:hover {
+      background: #ef4444;
+    }
+
+    .btn-pick.active {
+      background: #2563eb;
+      border-color: #60a5fa;
+      color: #fff;
+    }
+
+    .panel-body {
+      padding: 10px 12px 12px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .status-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      color: #d4d4d8;
+      gap: 8px;
+    }
+
+    .auto-label {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      cursor: pointer;
+      user-select: none;
+      white-space: nowrap;
+      color: #a1a1aa;
+    }
+
+    .section-title {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.6px;
+      color: #f87171;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 6px;
+    }
+
+    .target-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      max-height: 195px;
+      overflow-y: auto;
+      padding-right: 2px;
+    }
+
+    .target-item {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7px 9px;
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      cursor: pointer;
+      transition: border-color 0.15s, background 0.15s;
+    }
+
+    .target-item:hover {
+      border-color: rgba(255, 59, 48, 0.55);
+      background: rgba(255, 59, 48, 0.08);
+    }
+
+    .target-info {
+      min-width: 0;
+      flex: 1;
+    }
+
+    .target-head {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    .type-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+
+    .target-sub {
+      font-size: 11px;
+      color: #a1a1aa;
+      margin-top: 2px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .del-x {
+      background: transparent;
+      border: none;
+      color: #f87171;
+      font-size: 14px;
+      line-height: 1;
+      cursor: pointer;
+      padding: 2px 5px;
+      border-radius: 4px;
+    }
+
+    .del-x:hover {
+      background: rgba(239, 68, 68, 0.2);
+      color: #fff;
+    }
+
+    .empty-msg {
+      font-size: 12px;
+      color: #71717a;
+      padding: 8px;
+      text-align: center;
+      border: 1px dashed rgba(255, 255, 255, 0.1);
+      border-radius: 8px;
+    }
+
+    .form-grid {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
+      padding-top: 10px;
+    }
+
+    .row-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+    }
+
+    input, select {
+      width: 100%;
+      background: #18181b;
+      color: #f4f4f5;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 6px;
+      padding: 6px 8px;
+      font-size: 12px;
+      outline: none;
+    }
+
+    input:focus, select:focus {
+      border-color: #ef4444;
+    }
+
+    .form-msg {
+      font-size: 11px;
+      min-height: 14px;
+      color: #fca5a5;
+    }
+
+    .form-msg.ok {
+      color: #86efac;
+    }
+
+    /* Пульсирующий маркер цели */
+    .target-pin {
+      position: relative;
+      width: 18px;
+      height: 18px;
+    }
+
+    .target-pin .core {
+      position: absolute;
+      inset: 3px;
+      border-radius: 50%;
+      background: var(--pin-color, #ff3b30);
+      border: 2px solid #fff;
+      box-shadow: 0 0 10px var(--pin-color, #ff3b30);
+    }
+
+    .target-pin .pulse {
+      position: absolute;
+      inset: -6px;
+      border-radius: 50%;
+      border: 2px solid var(--pin-color, #ff3b30);
+      animation: radarPulse 1.8s ease-out infinite;
+    }
+
+    @keyframes radarPulse {
+      0% { transform: scale(0.45); opacity: 0.95; }
+      100% { transform: scale(1.75); opacity: 0; }
+    }
+
+    .leaflet-tooltip.target-label {
+      background: rgba(15, 10, 12, 0.9);
+      color: #fff;
+      border: 1px solid rgba(255, 59, 48, 0.65);
+      border-radius: 5px;
+      padding: 1px 6px;
+      font-size: 11px;
+      font-weight: 600;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+    }
+
+    .leaflet-tooltip.target-label::before {
+      border-top-color: rgba(255, 59, 48, 0.65);
+    }
+
+    .leaflet-tooltip.loc-label {
+      background: rgba(15, 15, 18, 0.9);
+      color: #e4e4e7;
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      border-radius: 5px;
+      padding: 2px 6px;
+      font-size: 11px;
+    }
+
+    .leaflet-popup-content-wrapper,
+    .leaflet-popup-tip {
+      background: #141418;
+      color: #f4f4f5;
+      border: 1px solid rgba(255, 59, 48, 0.45);
+    }
+
+    .leaflet-control-layers {
+      background: rgba(15, 15, 18, 0.92) !important;
+      color: #f4f4f5 !important;
+      border: 1px solid rgba(255, 59, 48, 0.4) !important;
+      border-radius: 8px !important;
+    }
+
+    .popup-title {
+      font-weight: 700;
+      font-size: 14px;
+      color: #ff453a;
+      margin-bottom: 4px;
+    }
+
+    .popup-meta {
+      font-size: 12px;
+      color: #d4d4d8;
+      line-height: 1.45;
+      margin-bottom: 8px;
+    }
+
+    .popup-del {
+      width: 100%;
+      background: #dc2626;
+      color: #fff;
+      border: none;
+      border-radius: 6px;
+      padding: 5px 8px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+
+    .popup-del:hover {
+      background: #ef4444;
+    }
+
+    @media (max-width: 520px) {
+      .panel {
+        width: calc(100vw - 24px);
+      }
+    }
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+
+  <aside class="panel" id="panel">
+    <div class="panel-header">
+      <div class="brand">
+        <span id="statusDot" class="status-dot"></span>
+        <span>Radar ZP</span>
+      </div>
+      <div class="header-actions">
+        <button id="refreshBtn" class="btn" type="button" title="Обновить сейчас">↻</button>
+        <button id="togglePanelBtn" class="btn" type="button">Свернуть</button>
+      </div>
+    </div>
+
+    <div class="panel-body">
+      <div class="status-bar">
+        <span id="statusText">Подключение...</span>
+        <label class="auto-label">
+          <input id="autoRefresh" type="checkbox" checked style="width:auto;" />
+          авто (5с)
+        </label>
+      </div>
+
+      <div>
+        <div class="section-title">
+          <span id="targetsCountLabel">Активные цели (0)</span>
+          <button id="clearAllBtn" class="btn" type="button" style="padding:2px 6px;font-size:11px;">Очистить все</button>
+        </div>
+        <div id="targetList" class="target-list">
+          <div class="empty-msg">Загрузка целей...</div>
+        </div>
+      </div>
+
+      <form id="addTargetForm" class="form-grid">
+        <div class="section-title" style="margin-bottom:2px;">
+          <span>Добавить цель</span>
+          <button id="pickMapBtn" class="btn btn-pick" type="button" style="padding:2px 7px;font-size:11px;">Точка на карте</button>
+        </div>
+
+        <input
+          id="targetTypeInput"
+          list="targetTypes"
+          placeholder="Тип цели (Шахед, КАБ, Ракета...)"
+          value="Шахед"
+          required
+        />
+        <datalist id="targetTypes">
+          <option value="Шахед"></option>
+          <option value="КАБ"></option>
+          <option value="Ракета"></option>
+          <option value="РазведБПЛА"></option>
+          <option value="Авиация"></option>
+        </datalist>
+
+        <select id="locationSelect">
+          <option value="">— Выбрать локацию из базы —</option>
+        </select>
+
+        <div class="row-2">
+          <input id="latInput" type="number" step="any" placeholder="Широта (47.83)" />
+          <input id="lonInput" type="number" step="any" placeholder="Долгота (35.14)" />
+        </div>
+
+        <input id="descInput" placeholder="Описание / курс (необязательно)" />
+
+        <div class="row-2">
+          <input id="channelInput" placeholder="Канал" value="manual" />
+          <select id="statusSelect">
+            <option value="active">active</option>
+            <option value="tracking">tracking</option>
+            <option value="archived">archived</option>
+          </select>
+        </div>
+
+        <button class="btn btn-red" type="submit">Поставить на карту</button>
+        <div id="formMsg" class="form-msg"></div>
+      </form>
+    </div>
+  </aside>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+    const API_BASE = "http://127.0.0.1:8000";
+
+    const darkRadarLayer = L.layerGroup([
+      L.tileLayer(
+        "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}",
+        {
+          attribution: "Tiles &copy; Esri",
+          maxNativeZoom: 16,
+          maxZoom: 19,
+          zIndex: 1
+        }
+      ),
+      L.tileLayer(
+        "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}",
+        {
+          attribution: "Labels &copy; Esri",
+          maxNativeZoom: 16,
+          maxZoom: 19,
+          zIndex: 2
+        }
+      )
+    ]);
+
+    const darkStreetsLayer = L.tileLayer(
+      "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
+      {
+        attribution: "Tiles &copy; Esri",
+        maxZoom: 19,
+        className: "dark-radar-tiles"
+      }
+    );
+
+    const streetLayer = L.tileLayer(
+      "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
+      {
+        attribution: "Tiles &copy; Esri",
+        maxZoom: 19
+      }
+    );
+
+    const satelliteLayer = L.tileLayer(
+      "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+      {
+        attribution: "Tiles &copy; Esri",
+        maxZoom: 19
+      }
+    );
+
+    const reliefLayer = L.tileLayer(
+      "https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}",
+      {
+        attribution: "Tiles &copy; Esri",
+        maxZoom: 19
+      }
+    );
+
+    const locationsLayer = L.layerGroup();
+    const targetsLayer = L.layerGroup();
+
+    const map = L.map("map", {
+      center: [47.8388, 35.1396],
+      zoom: 9,
+      zoomControl: false,
+      layers: [darkRadarLayer, locationsLayer, targetsLayer]
+    });
+
+    L.control.zoom({ position: "bottomright" }).addTo(map);
+    L.control.layers(
+      {
+        "Тёмная (радар)": darkRadarLayer,
+        "Тёмная (улицы)": darkStreetsLayer,
+        "Карта": streetLayer,
+        "Спутник": satelliteLayer,
+        "Рельеф": reliefLayer
+      },
+      {
+        "Опорные локации": locationsLayer,
+        "Активные цели": targetsLayer
+      },
+      { position: "topright" }
+    ).addTo(map);
+
+    const statusDot = document.getElementById("statusDot");
+    const statusText = document.getElementById("statusText");
+    const targetsCountLabel = document.getElementById("targetsCountLabel");
+    const targetListEl = document.getElementById("targetList");
+    const locationSelect = document.getElementById("locationSelect");
+    const latInput = document.getElementById("latInput");
+    const lonInput = document.getElementById("lonInput");
+    const pickMapBtn = document.getElementById("pickMapBtn");
+    const formMsg = document.getElementById("formMsg");
+    const mapEl = document.getElementById("map");
+    const panelEl = document.getElementById("panel");
+
+    let pickMode = false;
+    let previewMarker = null;
+    let lastTargetsSig = "";
+    const targetMarkersById = new Map();
+    const targetCoordsById = new Map();
+    let locationsCount = 0;
+
+    function escapeHtml(str) {
+      return String(str ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
+    function getTargetColor(type) {
+      const t = String(type || "").toLowerCase();
+      if (t.includes("каб") || t.includes("fab")) return "#f97316";
+      if (t.includes("ракет") || t.includes("кр") || t.includes("балл") || t.includes("missile")) return "#e11d48";
+      if (t.includes("развед") || t.includes("орлан") || t.includes("zala") || t.includes("supercam")) return "#facc15";
+      if (t.includes("авиа") || t.includes("су-") || t.includes("миг")) return "#a855f7";
+      return "#ff3b30";
+    }
+
+    function formatTime(iso) {
+      if (!iso) return "—";
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return iso;
+      return d.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    }
+
+    function setFormMsg(text, isOk = false) {
+      formMsg.textContent = text;
+      formMsg.classList.toggle("ok", isOk);
+    }
+
+    function setPickMode(enabled) {
+      pickMode = enabled;
+      pickMapBtn.classList.toggle("active", enabled);
+      pickMapBtn.textContent = enabled ? "Кликни на карте..." : "Точка на карте";
+      mapEl.classList.toggle("pick-mode", enabled);
+    }
+
+    map.on("click", (e) => {
+      if (!pickMode) return;
+      const { lat, lng } = e.latlng;
+      latInput.value = lat.toFixed(5);
+      lonInput.value = lng.toFixed(5);
+      locationSelect.value = "";
+
+      if (previewMarker) {
+        map.removeLayer(previewMarker);
+      }
+      previewMarker = L.circleMarker([lat, lng], {
+        radius: 6,
+        color: "#60a5fa",
+        weight: 2,
+        dashArray: "3,3",
+        fillColor: "#3b82f6",
+        fillOpacity: 0.35
+      }).addTo(map);
+
+      setPickMode(false);
+      setFormMsg(`Выбрано: ${lat.toFixed(4)}, ${lng.toFixed(4)}`, true);
+    });
+
+    locationSelect.addEventListener("change", () => {
+      if (locationSelect.value) {
+        latInput.value = "";
+        lonInput.value = "";
+        if (previewMarker) {
+          map.removeLayer(previewMarker);
+          previewMarker = null;
+        }
+      }
+    });
+
+    pickMapBtn.addEventListener("click", () => setPickMode(!pickMode));
+
+    document.getElementById("togglePanelBtn").addEventListener("click", (e) => {
+      const collapsed = panelEl.classList.toggle("collapsed");
+      e.target.textContent = collapsed ? "Панель" : "Свернуть";
+    });
+
+    async function loadLocations() {
+      try {
+        const res = await fetch(`${API_BASE}/locations`);
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        const data = await res.json();
+
+        locationsLayer.clearLayers();
+        const prevSelected = locationSelect.value;
+        locationSelect.innerHTML = '<option value="">— Выбрать локацию из базы —</option>';
+
+        const sorted = [...data].sort((a, b) =>
+          String(a.name).localeCompare(String(b.name), "ru")
+        );
+
+        let count = 0;
+        for (const loc of sorted) {
+          const opt = document.createElement("option");
+          opt.value = loc.id;
+          opt.textContent = `${loc.name} (${loc.region})`;
+          locationSelect.appendChild(opt);
+
+          if (
+            !loc.geometry ||
+            loc.geometry.type !== "Point" ||
+            !Array.isArray(loc.geometry.coordinates)
+          ) {
+            continue;
+          }
+
+          // GeoJSON всегда [lon, lat], Leaflet — [lat, lon]
+          const [lon, lat] = loc.geometry.coordinates;
+          if (typeof lat !== "number" || typeof lon !== "number") continue;
+
+          const m = L.circleMarker([lat, lon], {
+            radius: 3.5,
+            color: "#94a3b8",
+            weight: 1,
+            fillColor: "#64748b",
+            fillOpacity: 0.45
+          });
+
+          m.bindTooltip(escapeHtml(loc.name), {
+            direction: "top",
+            offset: [0, -4],
+            className: "loc-label"
+          });
+
+          m.bindPopup(
+            `<div class="popup-title" style="color:#e4e4e7;">${escapeHtml(loc.name)}</div>
+             <div class="popup-meta">
+               Регион: ${escapeHtml(loc.region)}<br>
+               ID: ${escapeHtml(loc.id)}<br>
+               ${lat.toFixed(5)}, ${lon.toFixed(5)}
+             </div>`
+          );
+
+          m.addTo(locationsLayer);
+          count++;
+        }
+
+        locationsCount = count;
+        if (prevSelected) locationSelect.value = prevSelected;
+      } catch (err) {
+        console.error("Ошибка загрузки локаций:", err);
+      }
+    }
+
+    async function loadTargets(force = false) {
+      try {
+        const res = await fetch(`${API_BASE}/targets`);
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        const data = await res.json();
+
+        statusDot.classList.add("ok");
+        const now = new Date().toLocaleTimeString("ru-RU", {
+          hour: "2-digit",
+          minute: "2-digit",
+          second: "2-digit"
+        });
+        statusText.textContent = `Локаций: ${locationsCount} · Обн. ${now}`;
+
+        const sig = JSON.stringify(data);
+        if (!force && sig === lastTargetsSig) return;
+        lastTargetsSig = sig;
+
+        targetsLayer.clearLayers();
+        targetMarkersById.clear();
+        targetCoordsById.clear();
+        targetsCountLabel.textContent = `Активные цели (${data.length})`;
+
+        if (data.length === 0) {
+          targetListEl.innerHTML = '<div class="empty-msg">Активных целей нет</div>';
+          return;
+        }
+
+        const listParts = [];
+        for (const t of data) {
+          if (
+            !t.geometry ||
+            t.geometry.type !== "Point" ||
+            !Array.isArray(t.geometry.coordinates)
+          ) {
+            continue;
+          }
+
+          const [lon, lat] = t.geometry.coordinates;
+          if (typeof lat !== "number" || typeof lon !== "number") continue;
+
+          const color = getTargetColor(t.target_type);
+          const id = Number(t.id);
+          const place = t.location_name || `${lat.toFixed(3)}, ${lon.toFixed(3)}`;
+
+          const icon = L.divIcon({
+            className: "",
+            html: `<div class="target-pin" style="--pin-color:${color};">
+                     <span class="pulse"></span>
+                     <span class="core"></span>
+                   </div>`,
+            iconSize: [18, 18],
+            iconAnchor: [9, 9]
+          });
+
+          const marker = L.marker([lat, lon], { icon });
+          marker.bindTooltip(escapeHtml(t.target_type), {
+            permanent: true,
+            direction: "top",
+            offset: [0, -10],
+            className: "target-label"
+          });
+
+          marker.bindPopup(
+            `<div class="popup-title" style="color:${color};">${escapeHtml(t.target_type)} #${id}</div>
+             <div class="popup-meta">
+               Локация: ${escapeHtml(place)}<br>
+               Описание: ${escapeHtml(t.description || "—")}<br>
+               Канал: ${escapeHtml(t.source_channel || "—")}<br>
+               Статус: ${escapeHtml(t.status || "—")}<br>
+               Время: ${escapeHtml(formatTime(t.updated_at || t.created_at))}<br>
+               Координаты: ${lat.toFixed(5)}, ${lon.toFixed(5)}
+             </div>
+             <button class="popup-del" type="button" onclick="deleteTarget(${id})">Удалить цель</button>`
+          );
+
+          marker.addTo(targetsLayer);
+          targetMarkersById.set(id, marker);
+          targetCoordsById.set(id, [lat, lon]);
+
+          listParts.push(
+            `<div class="target-item" onclick="focusTarget(${id})">
+               <div class="target-info">
+                 <div class="target-head">
+                   <span class="type-dot" style="background:${color};"></span>
+                   <span>${escapeHtml(t.target_type)}</span>
+                 </div>
+                 <div class="target-sub">${escapeHtml(place)} · ${escapeHtml(formatTime(t.updated_at || t.created_at))}</div>
+                 ${t.description ? `<div class="target-sub">${escapeHtml(t.description)}</div>` : ""}
+               </div>
+               <button class="del-x" type="button" title="Удалить" onclick="event.stopPropagation(); deleteTarget(${id});">✕</button>
+             </div>`
+          );
+        }
+
+        targetListEl.innerHTML = listParts.join("");
+      } catch (err) {
+        lastTargetsSig = "";
+        statusDot.classList.remove("ok");
+        statusText.textContent = "Нет связи с API (проверь сервер)";
+        targetListEl.innerHTML = '<div class="empty-msg">Сервер недоступен</div>';
+        console.error("Ошибка загрузки целей:", err);
+      }
+    }
+
+    window.focusTarget = function (id) {
+      const coords = targetCoordsById.get(id);
+      const marker = targetMarkersById.get(id);
+      if (!coords || !marker) return;
+      map.flyTo(coords, Math.max(map.getZoom(), 11), { duration: 0.6 });
+      setTimeout(() => marker.openPopup(), 350);
+    };
+
+    window.deleteTarget = async function (id) {
+      try {
+        const res = await fetch(`${API_BASE}/targets/${id}`, { method: "DELETE" });
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        await loadTargets(true);
+      } catch (err) {
+        setFormMsg("Не удалось удалить цель: " + err.message);
+      }
+    };
+
+    document.getElementById("clearAllBtn").addEventListener("click", async () => {
+      if (!confirm("Удалить все цели с карты?")) return;
+      try {
+        const res = await fetch(`${API_BASE}/targets`, { method: "DELETE" });
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        await loadTargets(true);
+      } catch (err) {
+        setFormMsg("Ошибка очистки: " + err.message);
+      }
+    });
+
+    document.getElementById("addTargetForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      setFormMsg("Отправка...", true);
+
+      const payload = {
+        target_type: document.getElementById("targetTypeInput").value.trim(),
+        description: document.getElementById("descInput").value.trim(),
+        source_channel: document.getElementById("channelInput").value.trim() || "manual",
+        status: document.getElementById("statusSelect").value
+      };
+
+      const latVal = latInput.value.trim();
+      const lonVal = lonInput.value.trim();
+      const locIdVal = locationSelect.value.trim();
+
+      if (latVal !== "" && lonVal !== "") {
+        payload.lat = Number(latVal);
+        payload.lon = Number(lonVal);
+      } else if (locIdVal !== "") {
+        payload.location_id = Number(locIdVal);
+      } else {
+        setFormMsg("Выбери локацию из списка или укажи координаты");
+        return;
+      }
+
+      try {
+        const res = await fetch(`${API_BASE}/targets`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+        const body = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(body.detail || ("HTTP " + res.status));
+        }
+
+        if (previewMarker) {
+          map.removeLayer(previewMarker);
+          previewMarker = null;
+        }
+        document.getElementById("descInput").value = "";
+        setFormMsg(`Добавлено: ${body.target_type} #${body.id}`, true);
+        await loadTargets(true);
+        if (body.id) window.focusTarget(Number(body.id));
+      } catch (err) {
+        setFormMsg("Ошибка: " + err.message);
+      }
+    });
+
+    document.getElementById("refreshBtn").addEventListener("click", async () => {
+      await loadLocations();
+      await loadTargets(true);
+    });
+
+    (async () => {
+      await loadLocations();
+      await loadTargets(true);
+    })();
+
+    setInterval(() => {
+      if (document.getElementById("autoRefresh").checked) {
+        if (locationsCount === 0) {
+          loadLocations();
+        }
+        loadTargets(false);
+      }
+    }, 5000);
+  </script>
+</body>
+</html>
+
